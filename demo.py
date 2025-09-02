@@ -403,9 +403,10 @@ class SkeletonAnimationDemo:
                 try:
                     mx = event.button.x  # type: ignore
                     my = event.button.y  # type: ignore
+                    button = event.button.button  # type: ignore  # Get which button was pressed
                     
                     if self.renderer:
-                        self.renderer.handle_mouse_input(mx, my, True, True)
+                        self.renderer.handle_mouse_input(mx, my, True, True, button)
                         
                 except Exception as e:
                     logging.exception(f"Mouse button event error: {e}")
@@ -415,9 +416,10 @@ class SkeletonAnimationDemo:
                 try:
                     mx = event.button.x  # type: ignore
                     my = event.button.y  # type: ignore
+                    button = event.button.button  # type: ignore  # Get which button was released
                     
                     if self.renderer:
-                        self.renderer.handle_mouse_input(mx, my, False, False)
+                        self.renderer.handle_mouse_input(mx, my, False, False, button)
                         
                 except Exception as e:
                     logging.exception(f"Mouse button event error: {e}")
@@ -429,10 +431,12 @@ class SkeletonAnimationDemo:
                     dy = event.motion.yrel  # type: ignore
                     
                     if self.renderer:
-                        # Check if mouse button is pressed
+                        # Check if any mouse button is pressed
                         mouse_state = sdl3.SDL_GetMouseState(None, None)  # type: ignore
-                        pressed = bool(mouse_state & sdl3.SDL_BUTTON_LMASK)  # type: ignore
-                        self.renderer.handle_mouse_motion(dx, dy, pressed)
+                        left_pressed = bool(mouse_state & sdl3.SDL_BUTTON_LMASK)  # type: ignore
+                        right_pressed = bool(mouse_state & sdl3.SDL_BUTTON_RMASK)  # type: ignore
+                        any_pressed = left_pressed or right_pressed
+                        self.renderer.handle_mouse_motion(dx, dy, any_pressed)
                         
                 except Exception as e:
                     logging.exception(f"Mouse motion event error: {e}")

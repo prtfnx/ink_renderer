@@ -264,6 +264,23 @@ class Skeleton:
                     child_pos[0], child_pos[1], child_pos[2]
                 ])
         
+        # Debug: Print line vertices every 300 frames (same as renderer debug)
+        if hasattr(self, '_debug_frame_count'):
+            self._debug_frame_count += 1
+        else:
+            self._debug_frame_count = 1
+            
+        if self._debug_frame_count % 300 == 1:
+            print("Debug: Line vertices being sent to GPU:")
+            for i in range(0, len(line_vertices), 6):
+                bone_idx = i // 6
+                if bone_idx < len(self.bones):
+                    bone_name = self.bones[bone_idx].name
+                    start = line_vertices[i:i+3]
+                    end = line_vertices[i+3:i+6]
+                    print(f"  Bone {bone_idx} ({bone_name}): {start} -> {end}")
+            print("")
+        
         if line_vertices:
             vertex_data = np.array(line_vertices, dtype=np.float32)
             if self.vbo is None:
@@ -282,30 +299,42 @@ class Skeleton:
             if joint_pos is None or vbo is None:
                 continue
             
-            # Create billboard quad with 4 vertices for TRIANGLE_FAN mode
-            # Exactly match the original quad creation logic
-            quad = np.array([
+            # Create billboard quad as 2 triangles (6 vertices) for TRIANGLES mode
+            # Triangle 1: bottom-left, bottom-right, top-left
+            # Triangle 2: bottom-right, top-right, top-left
+            vertices = np.array([
+                # Triangle 1
                 [joint_pos[0] + right_world[0]*-circle_radius + up_world[0]*-circle_radius, 
                  joint_pos[1] + right_world[1]*-circle_radius + up_world[1]*-circle_radius, 
                  joint_pos[2] + right_world[2]*-circle_radius + up_world[2]*-circle_radius, 
-                 -circle_radius, -circle_radius],
+                 -circle_radius, -circle_radius],  # bottom-left
                 [joint_pos[0] + right_world[0]*circle_radius + up_world[0]*-circle_radius, 
                  joint_pos[1] + right_world[1]*circle_radius + up_world[1]*-circle_radius, 
                  joint_pos[2] + right_world[2]*circle_radius + up_world[2]*-circle_radius, 
-                 circle_radius, -circle_radius],
-                [joint_pos[0] + right_world[0]*circle_radius + up_world[0]*circle_radius, 
-                 joint_pos[1] + right_world[1]*circle_radius + up_world[1]*circle_radius, 
-                 joint_pos[2] + right_world[2]*circle_radius + up_world[2]*circle_radius, 
-                 circle_radius, circle_radius],
+                 circle_radius, -circle_radius],  # bottom-right
                 [joint_pos[0] + right_world[0]*-circle_radius + up_world[0]*circle_radius, 
                  joint_pos[1] + right_world[1]*-circle_radius + up_world[1]*circle_radius, 
                  joint_pos[2] + right_world[2]*-circle_radius + up_world[2]*circle_radius, 
-                 -circle_radius, circle_radius],
+                 -circle_radius, circle_radius],  # top-left
+                
+                # Triangle 2  
+                [joint_pos[0] + right_world[0]*circle_radius + up_world[0]*-circle_radius, 
+                 joint_pos[1] + right_world[1]*circle_radius + up_world[1]*-circle_radius, 
+                 joint_pos[2] + right_world[2]*circle_radius + up_world[2]*-circle_radius, 
+                 circle_radius, -circle_radius],  # bottom-right
+                [joint_pos[0] + right_world[0]*circle_radius + up_world[0]*circle_radius, 
+                 joint_pos[1] + right_world[1]*circle_radius + up_world[1]*circle_radius, 
+                 joint_pos[2] + right_world[2]*circle_radius + up_world[2]*circle_radius, 
+                 circle_radius, circle_radius],  # top-right
+                [joint_pos[0] + right_world[0]*-circle_radius + up_world[0]*circle_radius, 
+                 joint_pos[1] + right_world[1]*-circle_radius + up_world[1]*circle_radius, 
+                 joint_pos[2] + right_world[2]*-circle_radius + up_world[2]*circle_radius, 
+                 -circle_radius, circle_radius],  # top-left
             ], dtype=np.float32)
             
             try:
-                vbo.orphan(len(quad.tobytes()))
-                vbo.write(quad.tobytes())
+                vbo.orphan(len(vertices.tobytes()))
+                vbo.write(vertices.tobytes())
             except Exception:
                 pass  # Ignore VBO update errors
     

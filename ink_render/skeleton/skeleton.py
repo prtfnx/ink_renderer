@@ -171,35 +171,34 @@ class Skeleton:
         """
         Compute world positions of all joints using forward kinematics.
         
+        Forward kinematics calculates joint positions by:
+        1. Starting with root joint rest positions
+        2. For each bone: applying current rotation to bone direction vector
+        3. Propagating transforms down the hierarchy tree
+        
         Returns:
             List of joint world positions
         """
         if not self._positions_dirty and self._positions_cache is not None:
             return self._positions_cache
         
-        # For now, use rest pose positions to avoid complex FK issues
-        # This ensures joints appear at their defined locations
-        positions = []
-        for joint in self.joints:
-            positions.append(joint.position.copy() + joint.offset)
+        # Initialize all positions as numpy arrays
+        positions: List[Optional[np.ndarray]] = [None] * len(self.joints)
         
-        self._positions_cache = positions
-        self._positions_dirty = False
-        return positions
-        
-        # Find root joints (not children of any bone)
+        # Find root joints (joints that are not children of any bone)
         children = set(bone.child_joint_idx for bone in self.bones)
         roots = [i for i in range(len(self.joints)) if i not in children]
         
         if not roots and self.joints:
-            roots = [0]  # Fallback to first joint
+            roots = [0]  # Fallback to first joint as root
         
-        # Initialize root positions
+        # Initialize root joint positions with their rest positions
         for root_idx in roots:
             positions[root_idx] = self.joints[root_idx].position.copy() + self.joints[root_idx].offset
         
-        # Forward kinematics traversal
+        # Forward kinematics: traverse hierarchy and compute positions
         def traverse(parent_idx: int) -> None:
+            """Recursively compute child joint positions from parent transforms."""
             if parent_idx not in self.adjacency:
                 return
             
@@ -207,41 +206,40 @@ class Skeleton:
             if parent_pos is None:
                 return
             
+            # Process all bones connected to this parent joint
             for bone_idx in self.adjacency[parent_idx]:
                 bone = self.bones[bone_idx]
                 child_idx = bone.child_joint_idx
                 
-                # Apply bone transformation
+                # Apply bone transformation using current rotation
                 from ..math import quat_rotate_vector
+                
+                # Bone's local direction vector (along +X axis)
                 local_direction = np.array([bone.length, 0.0, 0.0], dtype=np.float32)
+                
+                # Rotate the local direction by the bone's current quaternion
                 world_direction = quat_rotate_vector(bone.current_quaternion, local_direction)
                 
+                # Calculate child position: parent_pos + rotated_bone_vector + joint_offset
                 child_pos = parent_pos + world_direction + self.joints[child_idx].offset
                 positions[child_idx] = child_pos
                 
-                # Recurse to children
+                # Recursively process this child's children
                 traverse(child_idx)
         
-        # Process all roots
+        # Start forward kinematics from all root joints
         for root_idx in roots:
             traverse(root_idx)
         
-        # Fill any missing positions with joint rest positions
+        # Fallback: any unprocessed joints use their rest positions
         for i, pos in enumerate(positions):
             if pos is None:
                 positions[i] = self.joints[i].position.copy() + self.joints[i].offset
         
-        # Convert to non-optional list
+        # Convert to final result (all positions should be non-None now)
         result_positions = [pos for pos in positions if pos is not None]
-        if len(result_positions) != len(self.joints):
-            # Fallback: create positions for any missing joints
-            result_positions = []
-            for i, pos in enumerate(positions):
-                if pos is not None:
-                    result_positions.append(pos)
-                else:
-                    result_positions.append(self.joints[i].position.copy() + self.joints[i].offset)
         
+        # Cache the results
         self._positions_cache = result_positions
         self._positions_dirty = False
         return result_positions
@@ -350,6 +348,37 @@ class Skeleton:
             if bone.name == name:
                 return idx
         return None
+    
+    def get_bone_transforms(self) -> List[np.ndarray]:
+        """
+        Get transformation matrices for all bones for mesh skinning.
+        
+        Returns:
+            List of 4x4 transformation matrices for each bone
+        """
+        transforms = []
+        joint_positions = self.compute_positions()
+        
+        for bone in self.bones:
+            # Get parent and child positions
+            parent_pos = joint_positions[bone.parent_joint_idx]
+            child_pos = joint_positions[bone.child_joint_idx]
+            
+            # Create transformation matrix from bone rotation and translation
+            # This combines the bone's rotation with its position in world space
+            transform = np.eye(4, dtype=np.float32)
+            
+            # Apply bone rotation (as rotation matrix)
+            from ..math import quat_to_matrix
+            rotation_matrix = quat_to_matrix(bone.current_quaternion)
+            transform[:3, :3] = rotation_matrix
+            
+            # Apply translation (parent joint position)
+            transform[:3, 3] = parent_pos
+            
+            transforms.append(transform)
+        
+        return transforms
     
     def get_descendants(self, joint_idx: int) -> List[int]:
         """Get all descendant joint indices from a given joint."""

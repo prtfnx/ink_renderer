@@ -500,7 +500,20 @@ class SkeletonRenderer:
             self.skeleton_program['u_model_matrix'].value = identity_matrix.flatten()  # type: ignore
             self.skeleton_program['u_view_matrix'].value = view_matrix.astype(np.float32).flatten()  # type: ignore
             self.skeleton_program['u_projection_matrix'].value = proj_matrix.astype(np.float32).flatten()  # type: ignore
-            self.skeleton_program['u_color'].value = (0.9, 0.9, 0.9)  # Light gray bones for better visibility
+            # Set bone color based on name for easier identification
+            if hasattr(self.skeleton, 'bones') and len(self.skeleton.bones) > 0:
+                # Color bones differently for debugging
+                # Spine and neck: white
+                # Left arm: red
+                # Right arm: green  
+                # Left leg: blue
+                # Right leg: yellow
+                # Default: gray
+                bone_color = (0.5, 0.5, 0.5)  # Default gray
+            else:
+                bone_color = (0.9, 0.9, 0.9)  # Light gray
+            
+            self.skeleton_program['u_color'].value = (0.9, 0.9, 0.9)  # Light gray for now
             self.skeleton_program['u_alpha'].value = 1.0  # type: ignore
             
             # Render skeleton lines
@@ -522,8 +535,8 @@ class SkeletonRenderer:
                 print(f"Debug: Camera distance: {getattr(self.camera, 'distance', 'No distance attr')}")
                 print("")
         
-        # Render joints as circles
-        if self.show_joints and hasattr(self, 'circle_program') and self.skeleton.circle_vaos:
+        # Render joints as circles - TEMPORARILY DISABLED FOR DEBUGGING
+        if True and self.show_joints and hasattr(self, 'circle_program') and self.skeleton.circle_vaos:
             # Enable proper depth testing
             ctx.enable(mgl.DEPTH_TEST)
             ctx.depth_func = '<='
@@ -549,12 +562,12 @@ class SkeletonRenderer:
             joint_color = np.array([1.0, 0.0, 0.0], dtype=np.float32)
             self.circle_program['u_color'].value = joint_color
             
-            # Render each joint using TRIANGLE_FAN mode (4-vertex quad)
+            # Render each joint using TRIANGLES mode (4-vertex quad as 2 triangles)
             joints_rendered = 0
             for i, vao in enumerate(self.skeleton.circle_vaos):                
                 if vao is None:
                     continue
-                vao.render(mode=mgl.TRIANGLE_FAN)
+                vao.render(mode=mgl.TRIANGLES)
                 joints_rendered += 1
     
     def _render_manipulator(self, view_proj_matrix: np.ndarray):

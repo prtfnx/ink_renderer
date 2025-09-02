@@ -132,6 +132,15 @@ def create_example_skeleton() -> ink_skeleton.Skeleton:
             skeleton.adjacency[bone.parent_joint_idx] = []
         skeleton.adjacency[bone.parent_joint_idx].append(i)
     
+    # Debug: Print adjacency list to understand bone connections
+    print("Debug: Skeleton adjacency list:")
+    for joint_idx, bone_indices in skeleton.adjacency.items():
+        print(f"  Joint {joint_idx} has bones: {bone_indices}")
+        for bone_idx in bone_indices:
+            bone = skeleton.bones[bone_idx]
+            print(f"    Bone {bone_idx} ({bone.name}): {bone.parent_joint_idx} -> {bone.child_joint_idx}")
+    print("")
+    
     return skeleton
 
 

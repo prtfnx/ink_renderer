@@ -10,7 +10,7 @@ import moderngl as mgl
 from typing import Optional, List, Dict, Any, Tuple
 import time
 
-from .math import Transform3D, vec3_create, vec3_normalize, vec3_subtract, vec3_cross, vec3_add, vec3_dot
+from .math import Transform3D, vec3_create, vec3_normalize, vec3_subtract, vec3_cross, vec3_add, vec3_dot, vec3_length
 from .math import quat_from_axis_angle, quat_multiply
 from .skeleton import Skeleton, Bone, ForwardKinematics, AnimationState
 from .graphics import GLContext, ShaderManager
@@ -70,6 +70,9 @@ class SkeletonRenderer:
         self.show_ui = True
         self.wireframe_mode = False
         
+        # Bone manipulation mode
+        self.bone_length_fixed = False  # Whether bone lengths are fixed during manipulation
+        
         # Selection state
         self.selected_bone_index: Optional[int] = None
         self.selected_joint_index: Optional[int] = None
@@ -85,6 +88,65 @@ class SkeletonRenderer:
         self.frame_count = 0
         self.last_fps_time = time.time()
         self.fps = 0.0
+    
+    def _constrain_joint_position(self, joint_index: int, new_position: np.ndarray) -> np.ndarray:
+        """
+        Constrain joint position to maintain bone lengths.
+        
+        Args:
+            joint_index: Index of the joint being moved
+            new_position: Desired new position
+            
+        Returns:
+            Constrained position that maintains bone lengths
+        """
+        if self.skeleton is None:
+            return new_position
+            
+        constrained_position = new_position.copy()
+        
+        # Check bones connected to this joint and maintain their lengths
+        for bone_idx, bone in enumerate(self.skeleton.bones):  # type: ignore
+            if bone.parent_joint_idx == joint_index:
+                # This joint is the parent of the bone
+                child_joint_pos = self.skeleton.joints[bone.child_joint_idx].offset  # type: ignore
+                if child_joint_pos is not None:
+                    original_length = bone.length
+                    
+                    # Calculate direction from new position to child joint
+                    direction = vec3_subtract(child_joint_pos, constrained_position)
+                    current_length = vec3_length(direction)
+                    
+                    if current_length > 0:
+                        # Normalize and scale to original length
+                        direction_normalized = vec3_normalize(direction)
+                        # Move the child joint to maintain length
+                        new_child_pos = vec3_add(constrained_position, 
+                                             direction_normalized * original_length)
+                        self.skeleton.joints[bone.child_joint_idx].offset = new_child_pos  # type: ignore
+                    
+            elif bone.child_joint_idx == joint_index:
+                # This joint is the child of the bone
+                parent_joint_pos = self.skeleton.joints[bone.parent_joint_idx].offset  # type: ignore
+                if parent_joint_pos is not None:
+                    original_length = bone.length
+                    
+                    # Calculate direction from parent to new position
+                    direction = vec3_subtract(constrained_position, parent_joint_pos)
+                    current_length = vec3_length(direction)
+                    
+                    if current_length > 0:
+                        # Constrain position to maintain bone length
+                        direction_normalized = vec3_normalize(direction)
+                        constrained_position = vec3_add(parent_joint_pos,
+                                                       direction_normalized * original_length)
+        
+        return constrained_position
+
+    def toggle_bone_length_fixed(self):
+        """Toggle bone length fixation mode."""
+        self.bone_length_fixed = not self.bone_length_fixed
+        return self.bone_length_fixed
     
     def initialize(self, ctx: mgl.Context):
         """
@@ -247,6 +309,16 @@ class SkeletonRenderer:
             
             self.wireframe_mode = self.ui_manager.checkbox("wireframe", self.wireframe_mode, 
                                                           "Wireframe", 20, y_offset, 200, 20)
+            y_offset += 25
+            
+            # Bone manipulation mode
+            self.ui_manager.label("bone_manip_label", "Bone Manipulation", 20, y_offset, 200, 20)
+            y_offset += 30
+            
+            # Bone length fixation toggle button
+            bone_mode_text = "Fixed Length: ON" if self.bone_length_fixed else "Fixed Length: OFF"
+            if self.ui_manager.button("bone_length_toggle", bone_mode_text, 20, y_offset, 160, 25):
+                self.toggle_bone_length_fixed()
             y_offset += 35
             
             # Manipulator mode
@@ -405,15 +477,24 @@ class SkeletonRenderer:
             world_delta = (camera_right * world_delta_x + camera_up * world_delta_y)
             
             # Update joint offset
-            if self.manipulation_target < len(self.skeleton.joints):
-                self.skeleton.joints[self.manipulation_target].offset = (
-                    self.manipulation_start_position + world_delta
-                )
+            if (self.skeleton is not None and 
+                self.manipulation_target is not None and 
+                self.manipulation_target < len(self.skeleton.joints)):  # type: ignore
+                
+                new_position = self.manipulation_start_position + world_delta
+                
+                if self.bone_length_fixed:
+                    # Constrain movement to maintain bone lengths
+                    new_position = self._constrain_joint_position(self.manipulation_target, new_position)
+                
+                self.skeleton.joints[self.manipulation_target].offset = new_position  # type: ignore
                 
         elif self.manipulation_mode == 'bone_rotation':
             # Rotate bone based on mouse movement
-            if self.manipulation_target < len(self.skeleton.bones):
-                bone = self.skeleton.bones[self.manipulation_target]
+            if (self.skeleton is not None and 
+                self.manipulation_target is not None and 
+                self.manipulation_target < len(self.skeleton.bones)):  # type: ignore
+                bone = self.skeleton.bones[self.manipulation_target]  # type: ignore
                 
                 # Calculate rotation from mouse delta
                 sensitivity = 0.01
@@ -430,7 +511,8 @@ class SkeletonRenderer:
                 bone.current_quaternion = quat_multiply(combined_rotation, self.manipulation_start_rotation)
         
         # Mark positions as dirty for recalculation
-        self.skeleton._positions_dirty = True
+        if self.skeleton is not None:
+            self.skeleton._positions_dirty = True  # type: ignore
     
     def handle_mouse_motion(self, dx: float, dy: float, pressed: bool):
         """
@@ -600,7 +682,7 @@ class SkeletonRenderer:
             else:
                 bone_color = (0.9, 0.9, 0.9)  # Light gray
             
-            self.skeleton_program['u_color'].value = (0.9, 0.9, 0.9)  # Light gray for now
+            self.skeleton_program['u_color'].value = (0.9, 0.9, 0.9)  # type: ignore  # Light gray for now
             self.skeleton_program['u_alpha'].value = 1.0  # type: ignore
             
             # Render skeleton lines
@@ -636,18 +718,18 @@ class SkeletonRenderer:
             # Set matrices using our circle shader's uniform names (fixed matrix format)
             identity_matrix = np.eye(4, dtype=np.float32)
             
-            self.circle_program['u_model_matrix'].value = identity_matrix.flatten()
-            self.circle_program['u_view_matrix'].value = view_matrix.astype(np.float32).flatten()
-            self.circle_program['u_projection_matrix'].value = proj_matrix.astype(np.float32).flatten()
+            self.circle_program['u_model_matrix'].value = identity_matrix.flatten()  # type: ignore
+            self.circle_program['u_view_matrix'].value = view_matrix.astype(np.float32).flatten()  # type: ignore
+            self.circle_program['u_projection_matrix'].value = proj_matrix.astype(np.float32).flatten()  # type: ignore
             
             # Set common uniforms for all joints
             circle_radius = 2.0  # Small radius for testing
-            self.circle_program['u_radius'].value = circle_radius
-            self.circle_program['u_border_width'].value = 0.1
+            self.circle_program['u_radius'].value = circle_radius  # type: ignore
+            self.circle_program['u_border_width'].value = 0.1  # type: ignore
             
             # Set default joint color (bright red for visibility)
             joint_color = np.array([1.0, 0.0, 0.0], dtype=np.float32)
-            self.circle_program['u_color'].value = joint_color
+            self.circle_program['u_color'].value = joint_color  # type: ignore
             
             # Render each joint using TRIANGLES mode (4-vertex quad as 2 triangles)
             joints_rendered = 0

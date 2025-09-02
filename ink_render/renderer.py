@@ -10,7 +10,8 @@ import moderngl as mgl
 from typing import Optional, List, Dict, Any, Tuple
 import time
 
-from .math import Transform3D, vec3_normalize, vec3_cross, vec3_subtract
+from .math import Transform3D, vec3_create, vec3_normalize, vec3_subtract, vec3_cross, vec3_add, vec3_dot
+from .math import quat_from_axis_angle, quat_multiply
 from .skeleton import Skeleton, Bone, ForwardKinematics, AnimationState
 from .graphics import GLContext, ShaderManager
 from .interaction import (
@@ -292,7 +293,7 @@ class SkeletonRenderer:
             
             self.ui_manager.end_panel()
     
-    def handle_mouse_input(self, x: float, y: float, pressed: bool, clicked: bool):
+    def handle_mouse_input(self, x: float, y: float, pressed: bool, clicked: bool, button: int = 1):
         """
         Handle mouse input.
         
@@ -301,6 +302,7 @@ class SkeletonRenderer:
             y: Mouse Y coordinate
             pressed: Mouse button pressed state
             clicked: Mouse button clicked this frame
+            button: Mouse button (1=left, 2=middle, 3=right)
         """
         # Update UI mouse state
         self.ui_manager.update_mouse(x, y, pressed, clicked)
@@ -322,16 +324,50 @@ class SkeletonRenderer:
                 if pick_type == 'bone':
                     self.selected_bone_index = pick_index
                     self.selected_joint_index = None
+                    
+                    # Right click on bone = rotation mode
+                    if button == 3:  # Right mouse button
+                        self.manipulation_mode = 'bone_rotation'
+                        self.manipulation_start_mouse = np.array([x, y])
+                        # Get parent joint of selected bone for rotation center
+                        if self.selected_bone_index < len(self.skeleton.bones):
+                            bone = self.skeleton.bones[self.selected_bone_index]
+                            self.manipulation_target = bone.parent_joint_idx
+                            self.manipulation_start_rotation = bone.current_quaternion.copy()
+                    else:
+                        self.manipulation_mode = None
+                        
                 elif pick_type == 'joint':
                     self.selected_joint_index = pick_index
                     self.selected_bone_index = None
+                    
+                    # Left click on joint = translation mode
+                    if button == 1:  # Left mouse button
+                        self.manipulation_mode = 'joint_translation'
+                        self.manipulation_start_mouse = np.array([x, y])
+                        self.manipulation_target = pick_index
+                        if self.skeleton.joints[pick_index].offset is not None:
+                            self.manipulation_start_position = self.skeleton.joints[pick_index].offset.copy()  # type: ignore
+                        else:
+                            self.manipulation_start_position = np.zeros(3)
+                    else:
+                        self.manipulation_mode = None
             else:
                 # Clear selection
                 self.selected_bone_index = None
                 self.selected_joint_index = None
+                self.manipulation_mode = None
         
-        # Handle manipulator interaction
-        if self.show_manipulator and self.selected_bone_index is not None:
+        # Handle active manipulation
+        if pressed and hasattr(self, 'manipulation_mode') and self.manipulation_mode:
+            self._handle_manipulation(x, y)
+        elif not pressed:
+            # End manipulation
+            if hasattr(self, 'manipulation_mode'):
+                self.manipulation_mode = None
+        
+        # Handle original manipulator interaction (fallback)
+        if self.show_manipulator and self.selected_bone_index is not None and not hasattr(self, 'manipulation_mode'):
             if clicked:
                 handle = self.manipulator.pick_handle(ray, self.camera.position)
                 if handle:
@@ -344,6 +380,57 @@ class SkeletonRenderer:
                 self.manipulator.update_interaction(ray, camera_right, self.camera.up)
             elif not pressed:
                 self.manipulator.end_interaction()
+    
+    def _handle_manipulation(self, mouse_x: float, mouse_y: float):
+        """Handle active manipulation based on current mode."""
+        if not hasattr(self, 'manipulation_mode') or not self.manipulation_mode:
+            return
+        
+        # Calculate mouse delta
+        current_mouse = np.array([mouse_x, mouse_y])
+        mouse_delta = current_mouse - self.manipulation_start_mouse
+        
+        if self.manipulation_mode == 'joint_translation':
+            # Translate joint based on mouse movement
+            # Convert screen space movement to world space
+            sensitivity = 0.5
+            world_delta_x = mouse_delta[0] * sensitivity
+            world_delta_y = -mouse_delta[1] * sensitivity  # Flip Y
+            
+            # Apply translation relative to camera
+            forward = vec3_normalize(vec3_subtract(self.camera.target, self.camera.position))
+            camera_right = vec3_normalize(vec3_cross(forward, self.camera.up))
+            camera_up = vec3_normalize(vec3_cross(camera_right, forward))
+            
+            world_delta = (camera_right * world_delta_x + camera_up * world_delta_y)
+            
+            # Update joint offset
+            if self.manipulation_target < len(self.skeleton.joints):
+                self.skeleton.joints[self.manipulation_target].offset = (
+                    self.manipulation_start_position + world_delta
+                )
+                
+        elif self.manipulation_mode == 'bone_rotation':
+            # Rotate bone based on mouse movement
+            if self.manipulation_target < len(self.skeleton.bones):
+                bone = self.skeleton.bones[self.manipulation_target]
+                
+                # Calculate rotation from mouse delta
+                sensitivity = 0.01
+                rotation_x = mouse_delta[1] * sensitivity  # Pitch (around X axis)
+                rotation_y = mouse_delta[0] * sensitivity  # Yaw (around Y axis)
+                
+                # Create rotation quaternions
+                # Rotate around world X and Y axes
+                rot_x = quat_from_axis_angle([1, 0, 0], rotation_x)
+                rot_y = quat_from_axis_angle([0, 1, 0], rotation_y)
+                
+                # Combine rotations
+                combined_rotation = quat_multiply(rot_y, rot_x)
+                bone.current_quaternion = quat_multiply(combined_rotation, self.manipulation_start_rotation)
+        
+        # Mark positions as dirty for recalculation
+        self.skeleton._positions_dirty = True
     
     def handle_mouse_motion(self, dx: float, dy: float, pressed: bool):
         """

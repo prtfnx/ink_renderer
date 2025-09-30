@@ -14,6 +14,8 @@ from .math import Transform3D, vec3_create, vec3_normalize, vec3_subtract, vec3_
 from .math import quat_from_axis_angle, quat_multiply
 from .skeleton import Skeleton, Bone, ForwardKinematics, AnimationState
 from .graphics import GLContext, ShaderManager
+from .graphics.gpu_skinning import GPUSkinnedMesh, SkinningRenderer
+from .procedural import BodyPartGenerator
 from .interaction import (
     Camera, OrbitCamera, Picker, SkeletonPicker, Manipulator, 
     ManipulatorType, UIManager, Ray
@@ -72,6 +74,12 @@ class SkeletonRenderer:
         
         # Bone manipulation mode
         self.bone_length_fixed = False  # Whether bone lengths are fixed during manipulation
+        
+        # GPU Skinning System (Phase 1 Implementation)
+        self.skinning_renderer: Optional[SkinningRenderer] = None
+        self.gpu_skinned_meshes: Dict[str, GPUSkinnedMesh] = {}
+        self.use_gpu_skinning = True
+        self.current_character: Optional[str] = None
         
         # Selection state
         self.selected_bone_index: Optional[int] = None
@@ -159,6 +167,9 @@ class SkeletonRenderer:
         self.shader_manager = ShaderManager(ctx)
         self._setup_opengl()
         self._create_shaders()
+        
+        # Initialize GPU skinning system
+        self._initialize_gpu_skinning()
     
     def _create_shaders(self):
         """Create shader programs for rendering."""
@@ -187,6 +198,28 @@ class SkeletonRenderer:
         
         # Setup viewport
         ctx.viewport = (0, 0, self.window_width, self.window_height)
+    
+    def _initialize_gpu_skinning(self):
+        """Initialize GPU skinning system."""
+        from .graphics.gpu_skinning.skinning_renderer import SkinningRenderer
+        from .procedural.body_parts import BodyPartGenerator
+        
+        if not self.gl_context:
+            print("Warning: Cannot initialize GPU skinning - no OpenGL context")
+            return
+            
+        ctx = self.gl_context.ctx
+        
+        # Initialize skinning renderer
+        self.skinning_renderer = SkinningRenderer(ctx)
+        
+        # Initialize body part generator
+        self.body_generator = BodyPartGenerator(ctx)
+        
+        # Clear any existing GPU skinned meshes
+        self.gpu_skinned_meshes.clear()
+        
+        print("GPU skinning system initialized")
     
     def set_skeleton(self, skeleton: Skeleton):
         """
